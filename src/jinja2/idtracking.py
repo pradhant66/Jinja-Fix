@@ -142,6 +142,15 @@ class Symbols:
                 if outer_target is not None:
                     self.loads[target] = (VAR_LOAD_ALIAS, outer_target)
                     continue
+
+            # A local initialization in every outcome needs no context value.
+            # A missing initialization or an earlier read still needs resolve.
+            if all(
+                branch.loads.get(target) == (VAR_LOAD_UNDEFINED, None)
+                for branch in branch_symbols
+            ):
+                continue
+
             self.loads[target] = (VAR_LOAD_RESOLVE, name)
 
     def dump_stores(self) -> t.Dict[str, str]:
@@ -262,10 +271,16 @@ class FrameSymbolVisitor(NodeVisitor):
             self.symbols = original_symbols
             return rv
 
-        body_symbols = inner_visit(node.body)
-        elif_symbols = inner_visit(node.elif_)
-        else_symbols = inner_visit(node.else_ or ())
-        self.symbols.branch_update([body_symbols, elif_symbols, else_symbols])
+        branch_symbols = [inner_visit(node.body)]
+
+        for elif_node in node.elif_:
+            # Test expressions run before their body, not after an earlier body.
+            self.visit(elif_node.test, **kwargs)
+            branch_symbols.append(inner_visit(elif_node.body))
+
+        # An absent else is a real outcome with no assignments.
+        branch_symbols.append(inner_visit(node.else_ or ()))
+        self.symbols.branch_update(branch_symbols)
 
     def visit_Macro(self, node: nodes.Macro, **kwargs: t.Any) -> None:
         self.symbols.store(node.name)

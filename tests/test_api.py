@@ -207,6 +207,173 @@ class TestMeta:
 
         assert meta.find_undeclared_variables(env.parse(template_source)) == {"control"}
 
+    @pytest.mark.parametrize(
+        ("source", "expected_names", "render_cases"),
+        [
+            pytest.param(
+                "{% if control == 1 %}{% set output = 1 %}"
+                "{% elif control == 2 %}{% set output = 2 %}"
+                "{% elif control == 3 %}{% set output = 3 %}"
+                "{% else %}{% set output = 4 %}{% endif %}{{ output }}",
+                {"control"},
+                [({"control": value}, str(value)) for value in (1, 2, 3, 4)],
+                id="multiple-elifs-complete",
+            ),
+            pytest.param(
+                "{% if outer %}{% if inner %}{% set output = 1 %}"
+                "{% else %}{% set output = 2 %}{% endif %}"
+                "{% else %}{% set output = 3 %}{% endif %}{{ output }}",
+                {"outer", "inner"},
+                [
+                    ({"outer": True, "inner": True}, "1"),
+                    ({"outer": True, "inner": False}, "2"),
+                    ({"outer": False}, "3"),
+                ],
+                id="nested-complete",
+            ),
+            pytest.param(
+                "{% if outer %}{% if inner %}{% set output = 1 %}{% endif %}"
+                "{% else %}{% set output = 3 %}{% endif %}{{ output }}",
+                {"outer", "inner", "output"},
+                [
+                    ({"outer": True, "inner": True}, "1"),
+                    ({"outer": True, "inner": False, "output": 9}, "9"),
+                    ({"outer": False}, "3"),
+                ],
+                id="nested-incomplete",
+            ),
+            pytest.param(
+                "{% if control %}{% set output = 1 %}{% endif %}{{ output }}",
+                {"control", "output"},
+                [({"control": True}, "1"), ({"control": False, "output": 9}, "9")],
+                id="missing-else",
+            ),
+            pytest.param(
+                "{% if control %}unused{% else %}{% set output = 2 %}"
+                "{% endif %}{{ output }}",
+                {"control", "output"},
+                [
+                    ({"control": True, "output": 9}, "unused9"),
+                    ({"control": False}, "2"),
+                ],
+                id="only-else-assigns",
+            ),
+            pytest.param(
+                "{% if control == 1 %}{% set output = 1 %}"
+                "{% elif control == 2 %}unused"
+                "{% else %}{% set output = 3 %}{% endif %}{{ output }}",
+                {"control", "output"},
+                [
+                    ({"control": 1}, "1"),
+                    ({"control": 2, "output": 9}, "unused9"),
+                    ({"control": 3}, "3"),
+                ],
+                id="one-elif-does-not-assign",
+            ),
+            pytest.param(
+                "{{ output }}{% if control %}{% set output = 1 %}"
+                "{% else %}{% set output = 2 %}{% endif %}{{ output }}",
+                {"control", "output"},
+                [
+                    ({"control": True, "output": 9}, "91"),
+                    ({"control": False, "output": 9}, "92"),
+                ],
+                id="read-before-conditional",
+            ),
+            pytest.param(
+                "{% if control %}{{ output }}{% set output = 1 %}"
+                "{% else %}{% set output = 2 %}{% endif %}{{ output }}",
+                {"control", "output"},
+                [({"control": True, "output": 9}, "91"), ({"control": False}, "2")],
+                id="branch-read-before-assignment",
+            ),
+            pytest.param(
+                "{% if control %}{% set output = output + 1 %}"
+                "{% else %}{% set output = 2 %}{% endif %}{{ output }}",
+                {"control", "output"},
+                [({"control": True, "output": 9}, "10"), ({"control": False}, "2")],
+                id="assignment-reads-previous-value",
+            ),
+            pytest.param(
+                "{% if output %}{% set output = 1 %}"
+                "{% else %}{% set output = 2 %}{% endif %}{{ output }}",
+                {"output"},
+                [({"output": True}, "1"), ({"output": False}, "2")],
+                id="condition-reads-assigned-name",
+            ),
+            pytest.param(
+                "{% if control %}{% set output = 1 %}"
+                "{% elif output %}{% set output = 2 %}"
+                "{% else %}{% set output = 3 %}{% endif %}{{ output }}",
+                {"control", "output"},
+                [
+                    ({"control": True}, "1"),
+                    ({"control": False, "output": True}, "2"),
+                    ({"control": False, "output": False}, "3"),
+                ],
+                id="elif-condition-reads-assigned-name",
+            ),
+            pytest.param(
+                "{% if control %}{% set always = 1 %}{% set maybe = 10 %}"
+                "{% else %}{% set always = 2 %}{% endif %}{{ always }}:{{ maybe }}",
+                {"control", "maybe"},
+                [({"control": True}, "1:10"), ({"control": False, "maybe": 9}, "2:9")],
+                id="different-variables-different-paths",
+            ),
+            pytest.param(
+                "{% set output = 9 %}{% if control %}{% set output = 1 %}"
+                "{% endif %}{{ output }}",
+                {"control"},
+                [({"control": True}, "1"), ({"control": False}, "9")],
+                id="previous-local-assignment",
+            ),
+            pytest.param(
+                "{% if control %}{% set output = left %}"
+                "{% else %}{% set output = right %}{% endif %}{{ output }}",
+                {"control", "left", "right"},
+                [
+                    ({"control": True, "left": "L"}, "L"),
+                    ({"control": False, "right": "R"}, "R"),
+                ],
+                id="external-assignment-inputs-preserved",
+            ),
+            pytest.param(
+                "{% macro choose(control) %}{% if control %}{% set output = 1 %}"
+                "{% else %}{% set output = 2 %}{% endif %}{{ output }}"
+                "{% endmacro %}{{ choose(flag) }}",
+                {"flag"},
+                [({"flag": True}, "1"), ({"flag": False}, "2")],
+                id="macro-parameter-and-local",
+            ),
+            pytest.param(
+                "{% for item in seq %}{% if item %}{% set output = 1 %}"
+                "{% else %}{% set output = 2 %}{% endif %}{{ output }}{% endfor %}",
+                {"seq"},
+                [({"seq": [True, False]}, "12"), ({"seq": []}, "")],
+                id="loop-local-complete-assignment",
+            ),
+            pytest.param(
+                "{% for item in seq %}{% if item %}{% set output = 1 %}"
+                "{% else %}{% set output = 2 %}{% endif %}{{ output }}"
+                "{% endfor %}{{ output }}",
+                {"seq", "output"},
+                [
+                    ({"seq": [True, False], "output": 9}, "129"),
+                    ({"seq": [], "output": 9}, "9"),
+                ],
+                id="loop-assignment-does-not-leak",
+            ),
+        ],
+    )
+    def test_find_undeclared_variables_conditional_paths(
+        self, env, source, expected_names, render_cases
+    ):
+        template = env.from_string(source)
+        for context, expected_output in render_cases:
+            assert template.render(context) == expected_output
+
+        assert meta.find_undeclared_variables(env.parse(source)) == expected_names
+
     def test_find_refererenced_templates(self, env):
         ast = env.parse('{% extends "layout.html" %}{% include helper %}')
         i = meta.find_referenced_templates(ast)
