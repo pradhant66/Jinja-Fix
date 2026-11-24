@@ -179,6 +179,34 @@ class TestMeta:
         x = meta.find_undeclared_variables(ast)
         assert x == {"foo"}
 
+    @pytest.mark.parametrize(
+        ("template_source", "render_cases"),
+        [
+            pytest.param(
+                "{% if control == 'something' %}{% set output = 1 %}"
+                "{% elif control == 'something else' %}{% set output = 2 %}"
+                "{% else %}{% set output = 3 %}{% endif %}{{ output }}",
+                [("something", "1"), ("something else", "2"), ("other", "3")],
+                id="if-elif-else",
+            ),
+            pytest.param(
+                "{% if control == 'something' %}{% set output = 1 %}"
+                "{% else %}{% set output = 3 %}{% endif %}{{ output }}",
+                [("something", "1"), ("other", "3")],
+                id="if-else",
+            ),
+        ],
+    )
+    def test_find_undeclared_variables_complete_conditional(
+        self, env, template_source, render_cases
+    ):
+        # Every outcome assigns output, so rendering only needs control.
+        template = env.from_string(template_source)
+        for control, expected in render_cases:
+            assert template.render(control=control) == expected
+
+        assert meta.find_undeclared_variables(env.parse(template_source)) == {"control"}
+
     def test_find_refererenced_templates(self, env):
         ast = env.parse('{% extends "layout.html" %}{% include helper %}')
         i = meta.find_referenced_templates(ast)
